@@ -36,11 +36,38 @@ TERMINALS = {
 }
 
 CSS = """
-.msg { padding: 8px 12px; border-radius: 12px; }
-.msg-user { background: alpha(@accent_bg_color, 0.85); color: @accent_fg_color; }
-.msg-assistant { background: alpha(@card_bg_color, 1); }
-.msg-meta { font-size: smaller; opacity: 0.6; margin: 0 6px; }
-.model-menu { font-size: smaller; min-height: 24px; }
+/* chat bubbles */
+.msg { padding: 9px 14px; border-radius: 18px; }
+.msg-user { background: @accent_bg_color; color: @accent_fg_color; border-bottom-right-radius: 6px; }
+.msg-assistant { background: alpha(currentColor, 0.07); border-bottom-left-radius: 6px; }
+.msg-meta { font-size: 0.8em; opacity: 0.55; margin: 0 10px; }
+
+/* composer: rounded bar holding the entry, model menu and send button */
+.composer {
+  background: alpha(currentColor, 0.06);
+  border: 1px solid alpha(currentColor, 0.10);
+  border-radius: 24px;
+  padding: 4px 5px 4px 16px;
+  transition: border-color 150ms, background 150ms;
+}
+.composer:focus-within { border-color: alpha(@accent_color, 0.6); background: alpha(currentColor, 0.04); }
+entry.composer-entry, entry.composer-entry:focus-within {
+  background: none; border: none; box-shadow: none; outline: none;
+  padding-left: 0; min-height: 36px;
+}
+
+/* model menu: plain dim text until hovered */
+dropdown.model-menu > button {
+  background: none; border: none; box-shadow: none;
+  min-height: 28px; padding: 0 6px 0 10px; border-radius: 14px;
+  font-size: 0.85em; font-weight: normal; color: alpha(currentColor, 0.6);
+  transition: background 150ms, color 150ms;
+}
+dropdown.model-menu > button:hover { background: alpha(currentColor, 0.08); color: currentColor; }
+dropdown.model-menu > button:checked { background: alpha(currentColor, 0.12); color: currentColor; }
+
+button.send { min-width: 34px; min-height: 34px; padding: 0; }
+button.send:disabled { background: alpha(currentColor, 0.1); color: alpha(currentColor, 0.4); }
 """
 
 
@@ -178,46 +205,60 @@ class LookupWindow(Adw.ApplicationWindow):
             menu_box.append(b)
         header.pack_end(menu_box)
 
-        # ---- conversation ----
-        self.messages = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
-                                margin_start=14, margin_end=14, margin_top=12, margin_bottom=12)
+        # ---- conversation (with an empty state until the first message) ----
+        self.messages = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                                margin_start=16, margin_end=16, margin_top=14, margin_bottom=8)
         self.scroll = Gtk.ScrolledWindow(vexpand=True, child=self.messages,
                                          hscrollbar_policy=Gtk.PolicyType.NEVER)
+        empty = Adw.StatusPage(icon_name="accessories-dictionary-symbolic", title="Look Up",
+                               description="Type a word or a question below.\n"
+                                           "Next time, select text anywhere first.",
+                               css_classes=["compact"], vexpand=True)
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, vexpand=True)
+        self.stack.add_named(empty, "empty")
+        self.stack.add_named(self.scroll, "chat")
 
+        # ---- status: only shown while something is loading ----
         # Adw.Spinner needs libadwaita 1.6+; fall back to the GTK spinner.
-        self.spinner = (Adw.Spinner(visible=False) if hasattr(Adw, "Spinner")
-                        else Gtk.Spinner(spinning=True, visible=False))
-        self.status = Gtk.Label(css_classes=["dim-label"], xalign=0, hexpand=True,
+        self.spinner = Adw.Spinner() if hasattr(Adw, "Spinner") else Gtk.Spinner(spinning=True)
+        self.status = Gtk.Label(css_classes=["dim-label", "caption"], xalign=0,
                                 ellipsize=3)  # Pango.EllipsizeMode.END
+        status_box = Gtk.Box(spacing=8, margin_start=22, margin_end=22, margin_bottom=6)
+        status_box.append(self.spinner)
+        status_box.append(self.status)
+        self.status_revealer = Gtk.Revealer(child=status_box,
+                                            transition_type=Gtk.RevealerTransitionType.SLIDE_UP)
+
+        # ---- composer: one rounded bar with the entry, model menu and send button ----
+        self.entry = Gtk.Entry(hexpand=True, placeholder_text="Ask a follow-up…",
+                               css_classes=["composer-entry"])
+        self.entry.connect("activate", lambda e: self.send(e.get_text()))
 
         labels = [self.entry_label(e) for e in self.entries] + [SETUP_ITEM]
         self.model_menu = Gtk.DropDown(
             model=Gtk.StringList.new(labels), enable_search=len(labels) > 12,
             expression=Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"),
-            css_classes=["flat", "model-menu"], tooltip_text="AI model")
+            css_classes=["model-menu"], tooltip_text="Choose the AI model", valign=Gtk.Align.CENTER)
         self.model_menu.set_selected(default if self.entries else len(labels) - 1)
         self._menu_index = self.model_menu.get_selected()
         self.model_menu.connect("notify::selected", self.on_model_changed)
 
-        status_row = Gtk.Box(spacing=8, margin_start=16, margin_end=10)
-        status_row.append(self.spinner)
-        status_row.append(self.status)
-        status_row.append(self.model_menu)
+        self.send_btn = Gtk.Button(icon_name="go-up-symbolic", tooltip_text="Send (Enter)",
+                                   css_classes=["suggested-action", "circular", "send"],
+                                   valign=Gtk.Align.CENTER, sensitive=False)
+        self.send_btn.connect("clicked", lambda b: self.send(self.entry.get_text()))
+        self.entry.connect("changed", lambda e: self.send_btn.set_sensitive(bool(e.get_text().strip())))
 
-        # ---- input ----
-        self.entry = Gtk.Entry(hexpand=True, placeholder_text="Ask a follow-up…")
-        self.entry.connect("activate", lambda e: self.send(e.get_text()))
-        send_btn = Gtk.Button(icon_name="go-up-symbolic", css_classes=["suggested-action", "circular"],
-                              tooltip_text="Send")
-        send_btn.connect("clicked", lambda b: self.send(self.entry.get_text()))
-        input_box = Gtk.Box(spacing=8, margin_start=12, margin_end=12, margin_top=4, margin_bottom=12)
-        input_box.append(self.entry)
-        input_box.append(send_btn)
+        composer = Gtk.Box(spacing=4, css_classes=["composer"],
+                           margin_start=12, margin_end=12, margin_bottom=12)
+        composer.append(self.entry)
+        composer.append(self.model_menu)
+        composer.append(self.send_btn)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        box.append(self.scroll)
-        box.append(status_row)
-        box.append(input_box)
+        box.append(self.stack)
+        box.append(self.status_revealer)
+        box.append(composer)
         view = Adw.ToolbarView(content=box)
         view.add_top_bar(header)
         self.set_content(view)
@@ -327,6 +368,7 @@ class LookupWindow(Adw.ApplicationWindow):
             child = nxt
         self.title_widget.set_subtitle("")
         self.set_status("")
+        self.stack.set_visible_child_name("empty")
         self.entry.set_placeholder_text("Ask anything…")
         self.entry.grab_focus()
 
@@ -335,13 +377,14 @@ class LookupWindow(Adw.ApplicationWindow):
                           xalign=0, max_width_chars=60,
                           css_classes=["msg", f"msg-{role}"])
         label.set_halign(Gtk.Align.END if role == "user" else Gtk.Align.START)
-        row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         row.append(label)
         if meta:
             m = Gtk.Label(label=meta, css_classes=["msg-meta"], xalign=0)
             m.set_halign(Gtk.Align.START)
             row.append(m)
         self.messages.append(row)
+        self.stack.set_visible_child_name("chat")
         # Scroll to the bottom once the new row has been laid out.
         GLib.idle_add(self.scroll_to_end)
 
@@ -437,12 +480,13 @@ class LookupWindow(Adw.ApplicationWindow):
     # ---- UI helpers --------------------------------------------------------
 
     def set_busy(self, msg):
-        self.spinner.set_visible(True)
         self.status.set_text(msg)
+        self.status_revealer.set_reveal_child(True)
 
     def set_status(self, msg):
-        self.spinner.set_visible(False)
-        self.status.set_text(msg)
+        if msg:
+            self.status.set_text(msg)
+        self.status_revealer.set_reveal_child(bool(msg))
 
     def cancel(self):
         if self._job:

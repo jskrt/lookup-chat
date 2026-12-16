@@ -50,7 +50,7 @@ def run_script(win, app):
     win.start(WORD)
     yield 30
     capture(win, 600)                                  # "Looking up…"
-    yield lambda: not win.spinner.get_visible()
+    yield lambda: not win.status_revealer.get_reveal_child()
     yield 200
     capture(win, 2200)                                 # dictionary answer
     for i in range(0, len(FOLLOW_UP) + 1, 3):          # typing the follow-up
@@ -64,7 +64,7 @@ def run_script(win, app):
     win.send(FOLLOW_UP)
     yield 150
     capture(win, 900)                                  # "Claude is thinking…"
-    yield lambda: not win.spinner.get_visible()
+    yield lambda: not win.status_revealer.get_reveal_child()
     yield 300
     capture(win, 4000)                                 # Claude's answer
     app.quit()

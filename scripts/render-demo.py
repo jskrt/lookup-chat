@@ -2,14 +2,12 @@
 # SPDX-License-Identifier: MIT
 """Render the README screenshot and GIF from a live lookup-chat session.
 
-Opens the real popup, runs a dictionary lookup and a Claude follow-up (needs
-network and a logged-in Claude Code), renders the window to frames with GTK,
+Opens the real popup, runs a dictionary lookup and an AI follow-up with your
+configured default provider (or $LOOKUP_CHAT_PROVIDER), renders the window to frames with GTK,
 then composes docs/screenshot.png and docs/demo.gif with Pillow.
 
   python3 scripts/render-demo.py
 """
-import importlib.machinery
-import importlib.util
 import os
 import sys
 import tempfile
@@ -27,10 +25,9 @@ DOCS = os.path.join(ROOT, "docs")
 WORD = "serendipity"
 FOLLOW_UP = "Use it in a sentence about debugging"
 
-loader = importlib.machinery.SourceFileLoader("lookup_chat", os.path.join(ROOT, "lookup-chat"))
-spec = importlib.util.spec_from_loader("lookup_chat", loader)
-lc = importlib.util.module_from_spec(spec)
-loader.exec_module(lc)
+sys.path.insert(0, ROOT)
+from lookup_chat import APP_ID  # noqa: E402
+from lookup_chat import ui as lc  # noqa: E402
 
 frames = []  # (png path, duration ms)
 tmp = tempfile.mkdtemp(prefix="lookup-chat-demo-")
@@ -124,7 +121,7 @@ def compose(path, pad=48, radius=14):
 
 
 def main():
-    app = Adw.Application(application_id=lc.APP_ID + ".Demo", flags=Gio.ApplicationFlags.NON_UNIQUE)
+    app = Adw.Application(application_id=APP_ID + ".Demo", flags=Gio.ApplicationFlags.NON_UNIQUE)
     app.connect("activate", on_activate)
     app.run([sys.argv[0]])
     if not frames:

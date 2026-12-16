@@ -9,8 +9,9 @@
 #
 # 1. runs install.sh before any dependencies are installed (expects a helpful failure),
 # 2. installs the README's dependencies with the given command,
-# 3. runs install.sh --albert, the popup in each mode, and scripts/render-demo.py
-#    (a live dictionary lookup + Claude follow-up rendered to a screenshot).
+# 3. runs install.sh --albert, sets up providers (Ollama if the host runs it, Claude Code),
+#    opens the popup in each mode, and runs scripts/render-demo.py
+#    (a live dictionary lookup + AI follow-up rendered to a screenshot).
 #
 # Everything is installed into a throwaway HOME inside the container and GNOME settings
 # go to an in-memory backend, so the host's install and shortcuts are untouched.
@@ -58,10 +59,22 @@ EOF
 chmod +x "$HOME/.local/bin/claude"
 
 # 3. install + run.
-if out=$(./install.sh --albert 2>&1); then result "install.sh --albert" "PASS"
+if out=$(./install.sh --albert --no-setup 2>&1); then result "install.sh --albert" "PASS"
 else result "install.sh --albert" "FAIL"; echo "$out" | sed 's/^/    /'; fi
-[ -x "$HOME/.local/bin/lookup-chat" ] && [ -f "$HOME/.local/share/albert/python/plugins/lookup_chat/__init__.py" ] \
+[ -L "$HOME/.local/bin/lookup-chat" ] && [ -f "$HOME/.local/share/lookup-chat/lookup_chat/ui.py" ] \
+    && [ -f "$HOME/.local/share/albert/python/plugins/lookup_chat/__init__.py" ] \
     && result "files installed" "PASS" || result "files installed" "FAIL"
+
+# Providers: Ollama if the host runs it (toolbox shares the host network), then Claude Code
+# last so it's the default for the popup tests.
+if curl -s -m 2 -o /dev/null http://localhost:11434/v1/models 2>/dev/null || \
+   python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:11434/v1/models', timeout=2)" 2>/dev/null; then
+    lookup-chat --setup --provider ollama >/dev/null 2>&1 \
+        && result "setup: ollama" "PASS" || result "setup: ollama" "FAIL"
+fi
+out=$(lookup-chat --setup --provider claude-code --model haiku 2>&1) \
+    && result "setup: claude-code" "PASS" || { result "setup: claude-code" "FAIL"; echo "$out" | tail -3 | sed 's/^/    /'; }
+lookup-chat --setup --list | sed 's/^/    detected: /'
 
 python3 -c "import gi; gi.require_version('Adw','1'); from gi.repository import Adw; print('libadwaita', f'{Adw.get_major_version()}.{Adw.get_minor_version()}.{Adw.get_micro_version()}')" 2>&1 | sed 's/^/    /'
 for mode in "" "--chat" "--ask what is a monad"; do
@@ -74,9 +87,9 @@ if python3 -c "import PIL" 2>/dev/null; then
     if out=$(timeout 120 python3 scripts/render-demo.py 2>&1); then
         id=$(. /etc/os-release; echo "$ID")
         cp docs/screenshot.png "$OUT/screenshot-$id.png"
-        result "live lookup + Claude follow-up" "PASS → $OUT/screenshot-$id.png"
+        result "live lookup + AI follow-up" "PASS → $OUT/screenshot-$id.png"
     else
-        result "live lookup + Claude follow-up" "FAIL"; echo "$out" | tail -8 | sed 's/^/    /'
+        result "live lookup + AI follow-up" "FAIL"; echo "$out" | tail -8 | sed 's/^/    /'
     fi
 fi
 

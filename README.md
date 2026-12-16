@@ -65,6 +65,7 @@ To remove everything: `./uninstall.sh`.
 | `lookup-chat --ask "question"` | Open the popup with Claude's answer to a question |
 | `lookup-chat --chat` | Open an empty chat |
 | `lookup-chat --code ["question"]` | Start Claude Code in a terminal instead |
+| `lookup-chat --version` | Print the version |
 
 In the popup: **Enter** sends, **Esc** closes, **+** starts a new chat, and the header
 buttons copy the last answer, search Wikipedia, or continue in Claude Code.

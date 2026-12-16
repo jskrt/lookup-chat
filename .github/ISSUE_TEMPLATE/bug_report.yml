@@ -1,0 +1,68 @@
+name: Bug report
+description: Something doesn't work or looks wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying lookup-chat! Reports from other distros and desktops are the main way it gets tested, so the details below really help.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead? Screenshots welcome.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part?
+      options:
+        - install.sh / uninstall.sh
+        - Keyboard shortcut / reading the selected text
+        - Dictionary definitions
+        - Claude answers or follow-ups
+        - "Continue in Claude Code" (terminal)
+        - Albert plugin
+        - Looks / layout
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Distro and version
+      placeholder: e.g. Ubuntu 24.04, Fedora 44, Arch
+    validations:
+      required: true
+  - type: input
+    id: desktop
+    attributes:
+      label: Desktop and session
+      description: "`echo $XDG_CURRENT_DESKTOP $XDG_SESSION_TYPE`"
+      placeholder: e.g. GNOME wayland, KDE x11
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App you selected text in (if relevant)
+      placeholder: e.g. Firefox, Files, VS Code
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: Paste the output of this command
+      render: text
+      value: |
+        lookup-chat --version
+        claude --version
+        python3 -c "import gi; gi.require_version('Gtk','4.0'); gi.require_version('Adw','1'); from gi.repository import Gtk, Adw; print('GTK', Gtk.get_major_version(), Gtk.get_minor_version(), '| libadwaita', Adw.get_major_version(), Adw.get_minor_version())"
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Terminal output
+      description: Run `lookup-chat` (or the failing command) from a terminal and paste anything it prints.
+      render: text

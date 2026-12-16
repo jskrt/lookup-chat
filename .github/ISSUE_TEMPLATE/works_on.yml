@@ -1,0 +1,33 @@
+name: Works on my setup
+description: Report a distro or desktop where lookup-chat works, so it can be added to the "Tested on" table
+labels: [tested-on]
+body:
+  - type: input
+    id: distro
+    attributes:
+      label: Distro and version
+      placeholder: e.g. Pop!_OS 24.04
+    validations:
+      required: true
+  - type: input
+    id: desktop
+    attributes:
+      label: Desktop and session
+      description: "`echo $XDG_CURRENT_DESKTOP $XDG_SESSION_TYPE`"
+      placeholder: e.g. KDE wayland
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works?
+      options:
+        - label: install.sh
+        - label: Keyboard shortcut + selected text
+        - label: Claude answers and follow-ups
+        - label: '"Continue in Claude Code" opened my terminal'
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything you had to do differently (packages, shortcut setup, terminal)?

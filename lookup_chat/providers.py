@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""AI providers: presets, auto-detection, model lists and chat requests.
+"""AI providers: presets, auto-detection, model lists and streaming chat requests.
 
 Three kinds of backend:
   claude-code  the Claude Code CLI (`claude -p`), using the user's own login
@@ -7,13 +7,17 @@ Three kinds of backend:
                Groq, Mistral, DeepSeek, xAI, and local servers (Ollama, LM Studio, llama.cpp)
   anthropic    the Anthropic Messages API with an API key
 
-Everything here is blocking; the UI calls it from a worker thread.
+Messages are {"role": "user"|"assistant", "content": str, "images": [png bytes, ...]}
+("images" optional, user messages only). Everything here is blocking; the UI calls
+it from a worker thread.
 """
+import base64
 import json
 import os
 import re
 import shutil
 import subprocess
+import threading
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -29,9 +33,10 @@ USER_AGENT = f"lookup-chat/{VERSION}"
 SYSTEM_PROMPT = (
     "You power a quick 'Look Up' chat popup on a Linux desktop. The user selected some "
     "text or typed a question and wants a fast, clear explanation. Keep answers short "
-    "(usually under ~150 words) unless they ask for more. Plain text; simple bullet "
-    "lists and **bold** are fine, but no headings or tables. If it's a term, define it "
-    "and give context; if it's a question, answer it directly."
+    "(usually under ~150 words) unless they ask for more. Simple Markdown is fine: bold, "
+    "italics, bullet or numbered lists, inline code and fenced code blocks; no headings "
+    "or tables. If it's a term, define it and give context; if it's a question, answer "
+    "it directly."
 )
 
 # id: (display name, type, base_url, API key env vars, local server?, preferred model substrings, key page)
@@ -62,9 +67,14 @@ CLAUDE_CODE_MODELS = ["haiku", "sonnet", "opus"]
 # Model ids that can't chat (embeddings, speech, images, moderation…).
 NOT_CHAT = re.compile(r"embed|whisper|tts|dall-e|moderation|image|audio|realtime|transcri|"
                       r"rerank|search|computer-use|davinci|babbage|^omni-|guard|veo|imagen|lyria", re.I)
+THINK_RE = re.compile(r"(?s)<think>.*?(</think>|$)")
 
 
 class ProviderError(Exception):
+    pass
+
+
+class Cancelled(ProviderError):
     pass
 
 
@@ -74,18 +84,30 @@ def claude_path():
          if os.access(p, os.X_OK)), None)
 
 
+def strip_thinking(text, streaming=False):
+    """Hide <think>…</think> blocks local reasoning models put in their answers (even unfinished).
+
+    While streaming, also hold back a tag that has only partly arrived (e.g. "<thi")."""
+    text = THINK_RE.sub("", text).lstrip()
+    if streaming:
+        for k in range(len("<think>") - 1, 0, -1):
+            if text.endswith("<think>"[:k]):
+                return text[:-k]
+    return text
+
+
 # ---- HTTP ------------------------------------------------------------------------
 
-def _request(url, payload=None, headers=None, timeout=120):
+def _open(url, payload=None, headers=None, timeout=120):
     data = json.dumps(payload).encode() if payload is not None else None
     req = urllib.request.Request(url, data=data, method="POST" if data else "GET",
                                  headers={"User-Agent": USER_AGENT, "Content-Type": "application/json",
                                           **(headers or {})})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.load(r)
+        return urllib.request.urlopen(req, timeout=timeout)
     except urllib.error.HTTPError as e:
         body = e.read().decode(errors="replace")
+        e.close()
         try:
             err = json.loads(body)
             err = err[0] if isinstance(err, list) else err
@@ -101,6 +123,68 @@ def _request(url, payload=None, headers=None, timeout=120):
         raise ProviderError(f"Couldn't reach {url.split('/v1')[0]}: {reason}") from None
 
 
+def _request(url, payload=None, headers=None, timeout=120):
+    with _open(url, payload, headers, timeout) as r:
+        return json.load(r)
+
+
+def _sse(response, cancel):
+    """Yield the JSON payloads of a server-sent-events stream."""
+    for raw in response:
+        if cancel and cancel.is_set():
+            response.close()
+            raise Cancelled("Stopped.")
+        line = raw.decode(errors="replace").strip()
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            return
+        try:
+            yield json.loads(data)
+        except ValueError:
+            continue
+
+
+# ---- message formats -------------------------------------------------------------------
+
+def _b64(png):
+    return base64.b64encode(png).decode()
+
+
+def openai_messages(history):
+    out = [{"role": "system", "content": SYSTEM_PROMPT}]
+    for m in history:
+        if m.get("images"):
+            parts = [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{_b64(i)}"}}
+                     for i in m["images"]]
+            out.append({"role": m["role"], "content": [{"type": "text", "text": m["content"]}, *parts]})
+        else:
+            out.append({"role": m["role"], "content": m["content"]})
+    return out
+
+
+def anthropic_messages(history):
+    out = []
+    for m in history:
+        if m.get("images"):
+            parts = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": _b64(i)}}
+                     for i in m["images"]]
+            out.append({"role": m["role"], "content": [*parts, {"type": "text", "text": m["content"]}]})
+        else:
+            out.append({"role": m["role"], "content": m["content"]})
+    return out
+
+
+def transcript(history):
+    if len(history) == 1:
+        return history[0]["content"]
+    lines = [f"{'User' if m['role'] == 'user' else 'Assistant'}: {m['content']}"
+             + (" [with a screenshot]" if m.get("images") else "") for m in history[:-1]]
+    return ("Conversation so far:\n" + "\n\n".join(lines) +
+            f"\n\nThe user now says: {history[-1]['content']}")
+
+
 # ---- provider --------------------------------------------------------------------
 
 @dataclass
@@ -112,23 +196,31 @@ class Provider:
     model: str = ""
     api_key: str = ""
     models: list = field(default_factory=list)
+    preset: str = ""
 
     @classmethod
     def from_config(cls, cfg, pid):
         s = cfg[pid]
-        preset = PRESETS.get(s.get("preset", pid))
+        preset_id = s.get("preset", pid)
+        preset = PRESETS.get(preset_id)
         return cls(pid=pid,
                    name=s.get("name") or (preset[0] if preset else pid),
                    type=s.get("type") or (preset[1] if preset else "openai"),
                    base_url=s.get("base_url") or (preset[2] if preset else ""),
                    model=s.get("model", ""),
                    api_key=config.get_key(cfg, pid),
-                   models=[m for m in s.get("models", "").split(",") if m])
+                   models=[m for m in s.get("models", "").split(",") if m],
+                   preset=preset_id)
 
     @classmethod
     def from_preset(cls, pid, api_key="", base_url=None, name=None):
         p = PRESETS[pid]
-        return cls(pid=pid, name=name or p[0], type=p[1], base_url=base_url or p[2], api_key=api_key)
+        return cls(pid=pid, name=name or p[0], type=p[1], base_url=base_url or p[2], api_key=api_key,
+                   preset=pid)
+
+    @property
+    def is_ollama(self):
+        return self.preset == "ollama" or ":11434" in self.base_url
 
     def _auth(self):
         if self.type == "anthropic":
@@ -151,92 +243,144 @@ class Provider:
         return sorted(set(ids), key=str.lower)
 
     def default_model(self, models):
-        prefs = PRESETS.get(self.pid, PRESETS["openai"])[5] if self.pid in PRESETS else []
+        prefs = PRESETS[self.preset][5] if self.preset in PRESETS else []
         for pref in prefs + ["mini", "flash", "haiku", "small", "instant", "8b", "7b"]:
             match = [m for m in models if pref in m.lower()]
             if match:
                 return min(match, key=len)
         return models[0] if models else ""
 
+    def warm_up(self):
+        """Load a local Ollama model into memory ahead of the first question (and keep it 15 min)."""
+        if not self.is_ollama or not self.model:
+            return
+        root = self.base_url.rstrip("/").removesuffix("/v1")
+        try:
+            _request(root + "/api/generate", {"model": self.model, "keep_alive": "15m"}, timeout=300)
+        except ProviderError:
+            pass
+
     # ---- chat ----
 
-    def chat(self, history, state=None, cancel=None):
-        """Send the conversation; returns (reply text, new state).
+    def chat(self, history, state=None, cancel=None, on_text=None):
+        """Send the conversation and stream the answer.
 
-        `history` is a list of {"role": "user"|"assistant", "content": str} ending with the
-        user's message. `state` is backend memory (the Claude Code session id).
-        `cancel` is a threading.Event that aborts a running Claude Code process.
+        Calls on_text(answer_so_far) as text arrives; returns (answer, new state).
+        `state` is backend memory (the Claude Code session); `cancel` is a threading.Event
+        that stops the request (raising Cancelled with the partial answer in .partial).
         """
-        if self.type == "claude-code":
-            return self._chat_claude_code(history, state, cancel)
-        if self.type == "anthropic":
-            data = _request(self.base_url.rstrip("/") + "/messages", headers=self._auth(), payload={
-                "model": self.model, "max_tokens": 1024, "system": SYSTEM_PROMPT, "messages": history})
-            text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
-        else:
-            data = _request(self.base_url.rstrip("/") + "/chat/completions", headers=self._auth(), payload={
-                "model": self.model,
-                "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *history]})
-            msg = (data.get("choices") or [{}])[0].get("message", {})
-            text = msg.get("content") or ""
-            if isinstance(text, list):  # some servers return content parts
-                text = "".join(p.get("text", "") for p in text if isinstance(p, dict))
-        # Local reasoning models (DeepSeek-R1, Qwen3…) may inline their thinking.
-        text = re.sub(r"(?s)<think>.*?</think>", "", text).strip()
+        acc = []
+
+        def emit(delta):
+            if delta:
+                acc.append(delta)
+                if on_text:
+                    on_text(strip_thinking("".join(acc), streaming=True))
+
+        try:
+            if self.type == "claude-code":
+                new_state = self._chat_claude_code(history, state, cancel, emit)
+            elif self.type == "anthropic":
+                new_state = self._chat_anthropic(history, cancel, emit)
+            else:
+                new_state = self._chat_openai(history, cancel, emit)
+        except Cancelled as e:
+            e.partial = strip_thinking("".join(acc)).strip()
+            raise
+        text = strip_thinking("".join(acc)).strip()
         if not text:
             raise ProviderError(f"{self.name} returned an empty answer.")
-        return text, None
+        return text, new_state
 
-    def _chat_claude_code(self, history, state, cancel):
+    def _chat_openai(self, history, cancel, emit):
+        payload = {"model": self.model, "messages": openai_messages(history), "stream": True}
+        if self.is_ollama:
+            # Answer straight away rather than "thinking" first, and keep the model loaded.
+            payload.update({"reasoning_effort": "none", "keep_alive": "15m"})
+        with _open(self.base_url.rstrip("/") + "/chat/completions", payload, self._auth()) as r:
+            for chunk in _sse(r, cancel):
+                if chunk.get("error"):
+                    raise ProviderError(str(chunk["error"].get("message", chunk["error"])))
+                delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
+                content = delta.get("content")
+                if isinstance(content, list):  # some servers send content parts
+                    content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
+                emit(content)
+        return None
+
+    def _chat_anthropic(self, history, cancel, emit):
+        payload = {"model": self.model, "max_tokens": 1024, "system": SYSTEM_PROMPT,
+                   "messages": anthropic_messages(history), "stream": True}
+        with _open(self.base_url.rstrip("/") + "/messages", payload, self._auth()) as r:
+            for event in _sse(r, cancel):
+                if event.get("type") == "error":
+                    raise ProviderError(event.get("error", {}).get("message", "error"))
+                if event.get("type") == "content_block_delta":
+                    emit(event.get("delta", {}).get("text"))
+        return None
+
+    def _chat_claude_code(self, history, state, cancel, emit):
         claude = claude_path()
         if not claude:
             raise ProviderError("Claude Code isn't installed. Get it from https://claude.com/claude-code "
-                                "and run `claude` once to log in, or pick another provider with "
-                                "`lookup-chat --setup`.")
+                                "and run `claude` once to log in, or pick another provider in Settings.")
         session, seen = state or (None, 0)
+        last = history[-1]
         # Resume only if that session has seen everything except the new message;
         # otherwise (first turn, or other providers answered meanwhile) send a transcript.
         if session and seen == len(history) - 1:
-            prompt = history[-1]["content"]
+            text = last["content"]
         else:
             session = None
-            prompt = transcript(history)
+            text = transcript(history)
+        content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": _b64(i)}}
+                   for i in last.get("images") or []] + [{"type": "text", "text": text}]
         os.makedirs(WORK_DIR, exist_ok=True)
         # Skip user settings (hooks, plugins): ~2s per answer instead of ~11s.
         argv = [claude, "-p", "--setting-sources", "project", "--model", self.model or "haiku",
-                "--tools", "", "--output-format", "json", "--system-prompt", SYSTEM_PROMPT]
+                "--tools", "", "--input-format", "stream-json", "--output-format", "stream-json",
+                "--verbose", "--include-partial-messages", "--system-prompt", SYSTEM_PROMPT]
         if session:
             argv += ["--resume", session]
-        argv.append(prompt)
-        proc = subprocess.Popen(argv, cwd=WORK_DIR, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        while True:
-            try:
-                out, err = proc.communicate(timeout=0.2)
-                break
-            except subprocess.TimeoutExpired:
-                if cancel and cancel.is_set():
+        proc = subprocess.Popen(argv, cwd=WORK_DIR, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n")
+        proc.stdin.close()
+
+        def watch():  # stop promptly even while Claude is still thinking (no output yet)
+            while proc.poll() is None:
+                if cancel.wait(0.2):
                     proc.kill()
-                    raise ProviderError("Cancelled.")
+                    return
+
+        if cancel:
+            threading.Thread(target=watch, daemon=True).start()
+        result = {}
         try:
-            reply = json.loads(out)
-        except ValueError:
-            reply = {}
-        if reply.get("is_error") or not reply.get("result"):
-            raise ProviderError((reply.get("result") or err or out or "No answer.").strip()[-600:])
-        return reply["result"].strip(), (reply.get("session_id"), len(history) + 1)
+            for line in proc.stdout:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if event.get("type") == "stream_event":
+                    delta = event["event"].get("delta", {})
+                    if delta.get("type") == "text_delta":
+                        emit(delta.get("text"))
+                elif event.get("type") == "result":
+                    result = event
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+        if cancel and cancel.is_set():
+            raise Cancelled("Stopped.")
+        if result.get("is_error") or not result:
+            raise ProviderError((result.get("result") or proc.stderr.read() or "No answer.").strip()[-600:])
+        return result.get("session_id"), len(history) + 1
 
     def test(self):
         reply, _ = self.chat([{"role": "user", "content": "Reply with just the word: ready"}])
         return reply
-
-
-def transcript(history):
-    if len(history) == 1:
-        return history[0]["content"]
-    lines = [f"{'User' if m['role'] == 'user' else 'Assistant'}: {m['content']}" for m in history[:-1]]
-    return ("Conversation so far:\n" + "\n\n".join(lines) +
-            f"\n\nThe user now says: {history[-1]['content']}")
 
 
 # ---- detection ---------------------------------------------------------------------

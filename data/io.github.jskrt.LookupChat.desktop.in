@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Look Up
+GenericName=Dictionary and AI Chat
+Comment=Look up words and ask an AI about anything you select
+Exec=@BIN@ --chat
+Icon=io.github.jskrt.LookupChat
+Terminal=false
+StartupNotify=true
+Categories=Office;Dictionary;Utility;
+Keywords=define;dictionary;wikipedia;ai;chat;claude;openai;ollama;lookup;
+Actions=settings;
+
+[Desktop Action settings]
+Name=Settings
+Exec=@BIN@ --settings

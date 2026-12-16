@@ -45,14 +45,24 @@ rm -rf "$SHARE"
 mkdir -p "$SHARE/lookup_chat" "$BIN"
 install -m 755 lookup-chat "$SHARE/lookup-chat"
 install -m 644 lookup_chat/*.py "$SHARE/lookup_chat/"
+install -m 644 data/io.github.jskrt.LookupChat.svg "$SHARE/"
 rm -f "$BIN/lookup-chat"   # 1.0 installed a copy here; now it's a link
 ln -s "$SHARE/lookup-chat" "$BIN/lookup-chat"
-echo "✓ Installed lookup-chat $("$BIN/lookup-chat" --version | cut -d' ' -f2) ($BIN/lookup-chat)"
+# App icon and "Look Up" entry in the app grid (also gives the popup its icon in the dock).
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
+APP=io.github.jskrt.LookupChat
+mkdir -p "$DATA/icons/hicolor/scalable/apps" "$DATA/applications"
+install -m 644 "data/$APP.svg" "$DATA/icons/hicolor/scalable/apps/$APP.svg"
+sed "s|@BIN@|$BIN/lookup-chat|g" "data/$APP.desktop.in" > "$DATA/applications/$APP.desktop"
+command -v update-desktop-database >/dev/null && update-desktop-database -q "$DATA/applications" 2>/dev/null || true
+command -v gtk-update-icon-cache >/dev/null && [ -f "$DATA/icons/hicolor/index.theme" ] && \
+    gtk-update-icon-cache -q "$DATA/icons/hicolor" 2>/dev/null || true
+echo "✓ Installed lookup-chat $("$BIN/lookup-chat" --version | cut -d' ' -f2) ($BIN/lookup-chat, \"Look Up\" in your apps)"
 case ":$PATH:" in *":$BIN:"*) ;; *) echo "  Note: $BIN is not on your PATH." ;; esac
 
 # ---- GNOME keyboard shortcut ---------------------------------------------------
 if [ -n "$SHORTCUT" ]; then
-    if gsettings list-schemas 2>/dev/null | grep -qx "$KEYS"; then
+    if grep -qx "$KEYS" <<< "$(gsettings list-schemas 2>/dev/null)"; then
         list=$(gsettings get $KEYS custom-keybindings)
         if [[ "$list" != *"$KEYPATH"* ]]; then
             if [ "$list" = "@as []" ] || [ "$list" = "[]" ]; then
@@ -93,4 +103,4 @@ elif [ ! -f "$config" ]; then
     echo "  Next: run 'lookup-chat --setup' to choose an AI provider (dictionary look-ups work without one)."
 fi
 
-echo "Done. Select some text anywhere and press your shortcut."
+echo "Done. Select some text anywhere and press your shortcut. Settings: lookup-chat --settings"

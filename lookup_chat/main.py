@@ -5,7 +5,8 @@
   lookup-chat --ask TEXT      ask the AI about TEXT
   lookup-chat --chat          open an empty chat
   lookup-chat --code [TEXT]   open a Claude Code chat in a terminal instead
-  lookup-chat --setup         choose the AI provider and model (see --setup --help)
+  lookup-chat --settings      open the Settings window (providers, models, shortcut, history)
+  lookup-chat --setup         choose the AI provider and model in the terminal (see --setup --help)
   lookup-chat --version       print the version
 
 Environment:
@@ -27,13 +28,17 @@ def main(argv=None):
     if args[:1] == ["--version"]:
         print(f"lookup-chat {VERSION}")
         return 0
+    if args[:1] == ["--settings"]:
+        from . import settings
+        return settings.run(APP_ID)
     if args[:1] == ["--setup"]:
         from .setup_wizard import main as setup
         return setup(args[1:])
 
     from . import ui
     if args[:1] == ["--code"]:
-        return 0 if ui.code_chat(" ".join(args[1:]).strip()) else 1
+        from . import terminal
+        return 0 if terminal.claude_code(" ".join(args[1:]).strip()) else 1
     mode, text = "selection", ""
     if args[:1] == ["--ask"]:
         mode, text = "ask", " ".join(args[1:]).strip()

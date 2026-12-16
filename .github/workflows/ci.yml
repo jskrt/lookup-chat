@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: Tests (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 24.04
+            image: ""
+          - name: Fedora
+            image: fedora:latest
+          - name: Arch
+            image: archlinux:latest
+    container: ${{ matrix.image || null }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies (Ubuntu)
+        if: matrix.image == ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-secret-1 xvfb shellcheck
+      - name: Install dependencies (Fedora)
+        if: startsWith(matrix.image, 'fedora')
+        run: dnf install -y python3-gobject gtk4 libadwaita libsecret xorg-x11-server-Xvfb xorg-x11-xauth ShellCheck
+      - name: Install dependencies (Arch)
+        if: startsWith(matrix.image, 'archlinux')
+        run: pacman -Syu --noconfirm python-gobject gtk4 libadwaita libsecret xorg-server-xvfb xorg-xauth shellcheck
+
+      - name: Check scripts
+        run: shellcheck -S warning install.sh uninstall.sh scripts/*.sh
+
+      - name: Compile
+        run: python3 -m compileall -q lookup_chat albert scripts tests lookup-chat
+
+      - name: Tests (with a virtual display for the window tests)
+        env:
+          GDK_BACKEND: x11
+          GSK_RENDERER: cairo
+        run: xvfb-run -a python3 -W error::ResourceWarning -m unittest discover -s tests -v
+
+      - name: Install script, end to end
+        run: |
+          export HOME=$(mktemp -d)
+          ./install.sh --albert --no-setup --no-shortcut
+          "$HOME/.local/bin/lookup-chat" --version
+          test -f "$HOME/.local/share/applications/io.github.jskrt.LookupChat.desktop"
+          ./uninstall.sh --purge
+          test ! -e "$HOME/.local/bin/lookup-chat"

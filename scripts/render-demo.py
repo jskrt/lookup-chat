@@ -37,7 +37,10 @@ def capture(win, duration):
     w, h = win.get_width(), win.get_height()
     snap = Gtk.Snapshot()
     Gtk.WidgetPaintable.new(win).snapshot(snap, w, h)
-    texture = win.get_renderer().render_texture(snap.to_node(), Graphene.Rect().init(0, 0, w, h))
+    node = snap.to_node()
+    if node is None:  # nothing drawn this instant (happens with software rendering); skip the frame
+        return
+    texture = win.get_renderer().render_texture(node, Graphene.Rect().init(0, 0, w, h))
     path = os.path.join(tmp, f"{len(frames):03d}.png")
     texture.save_to_png(path)
     frames.append((path, duration))
@@ -51,8 +54,8 @@ def run_script(win, app):
     yield 30
     capture(win, 600)                                  # "Looking up…"
     yield lambda: not win.status_revealer.get_reveal_child()
-    yield 200
-    capture(win, 2200)                                 # dictionary answer
+    yield 1500  # let the Wikipedia thumbnail load
+    capture(win, 2600)                                 # dictionary + Wikipedia
     for i in range(0, len(FOLLOW_UP) + 1, 3):          # typing the follow-up
         win.entry.set_text(FOLLOW_UP[:i])
         win.entry.set_position(-1)
@@ -63,10 +66,17 @@ def run_script(win, app):
     capture(win, 500)
     win.send(FOLLOW_UP)
     yield 150
-    capture(win, 900)                                  # "Claude is thinking…"
-    yield lambda: not win.status_revealer.get_reveal_child()
+    capture(win, 700)                                  # "… is thinking"
+    # A few frames of the answer streaming in, then the finished answer.
+    yield lambda: not win._job or len(getattr(win.messages.get_last_child(), "text", "")) > 40
+    for _ in range(4):
+        if not win._job:
+            break
+        capture(win, 250)
+        yield 250
+    yield lambda: not win._job
     yield 300
-    capture(win, 4000)                                 # Claude's answer
+    capture(win, 4000)                                 # the finished answer with quick actions
     app.quit()
 
 

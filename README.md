@@ -1,23 +1,29 @@
 # lookup-chat
 
+[![CI](https://github.com/jskrt/lookup-chat/actions/workflows/ci.yml/badge.svg)](https://github.com/jskrt/lookup-chat/actions/workflows/ci.yml)
+
 A Mac-style **Look Up** for the Linux desktop that turns into a small AI chat.
 Use Claude, ChatGPT, Gemini, local models through Ollama, or any OpenAI-compatible server.
 
 <p align="center"><img src="docs/demo.gif" alt="lookup-chat: looking up a word, then asking the AI a follow-up" width="560"></p>
 
-Select text in any app and press **Super+I**. A popup opens with:
+Select text in any app and press **Super+I**:
 
-- **one word:** a dictionary definition (pronunciation, meanings, examples, synonyms)
-- **anything longer** (or a word the dictionary doesn't know): a short explanation from your AI model
-
-Then keep typing in the box at the bottom to ask follow-ups; the conversation is remembered,
-even if you switch models halfway through. The model menu in the corner switches between every
-provider and model you've set up.
+- **A word** shows its dictionary definition (with a ▶ pronunciation button and synonyms you can
+  click to look up) and the Wikipedia summary, like the Mac's Look Up.
+- **A phrase or question** gets an answer from your AI model, streamed in as it's written, with
+  the Wikipedia summary above it when there is one.
+- **Keep chatting** in the box at the bottom, or tap a quick action: *Explain simply*, *Example*,
+  *Translate* (into your language), *Why it matters* / *Summarize*.
+- **Ask about a screenshot:** the camera button captures part of your screen to ask about.
+- **Switch models any time** from the menu in the corner; the conversation carries over and each
+  answer says which model wrote it. **Copy** or **try again** (with another model) under any answer.
+- **Recent look-ups** are kept on your computer and searchable (turn it off in Settings).
+- With Claude Code installed, one button moves the conversation into **Claude Code** in a terminal.
 
 ## Providers
 
-The installer looks for what you already have and lets you pick. You can add several and
-switch between them in the popup.
+Settings (or the installer) looks for what you already have. Add as many as you like.
 
 | Provider | Needs | Detected automatically when |
 |---|---|---|
@@ -27,20 +33,22 @@ switch between them in the popup.
 | Anthropic API | API key | `ANTHROPIC_API_KEY` is set |
 | Google Gemini | API key | `GEMINI_API_KEY` or `GOOGLE_API_KEY` is set |
 | OpenRouter, Groq, Mistral, DeepSeek, xAI | API key | `<NAME>_API_KEY` is set |
-| Anything else OpenAI-compatible (vLLM, LocalAI, a homelab box…) | base URL (+ key if needed) | choose "Other" |
+| Anything else OpenAI-compatible (vLLM, LocalAI, a homelab box…) | base URL (+ key if needed) | choose "Other server" |
 
 API keys you type in are saved to your desktop keyring (GNOME Keyring / KWallet) when one is
 available, otherwise to the settings file, readable only by you. Keys in environment variables
-are read from there and never copied.
+are read from there and never copied. Screenshots need a model that understands images.
 
 > Not affiliated with or endorsed by Anthropic, OpenAI, Google or any other provider.
 > Requests go straight from your computer to the provider you choose, using your own account.
+> Dictionary entries come from the [Free Dictionary API](https://dictionaryapi.dev/), summaries from
+> Wikipedia, and pronunciations from Wikimedia Commons (or your desktop's speech synthesizer).
 
 ## Requirements
 
 - A Linux desktop with GTK 4 and libadwaita (1.5 or newer)
 - Python 3 with PyGObject
-- At least one provider from the table above (dictionary look-ups work without one)
+- At least one provider from the table above (dictionary and Wikipedia look-ups work without one)
 
 | Distro | Packages |
 |---|---|
@@ -57,10 +65,10 @@ are read from there and never copied.
 | Debian 13 (libadwaita 1.7) | ✅ | ✅ | not tested |
 | Arch Linux (libadwaita 1.10) | ✅ | ✅ | not tested |
 
-Providers tested end to end: Claude Code, Ollama, and a custom OpenAI-compatible URL. The OpenAI
-API was checked for error handling (a rejected key), and the Anthropic API against a mock server.
-Ubuntu, Debian and Arch were tested in containers on a Fedora GNOME desktop. KDE and other
-desktops haven't been tried yet; reports are welcome.
+Every push also runs the test suite on Ubuntu, Fedora and Arch in CI, including window tests on a
+virtual display. Providers tested end to end: Claude Code, Ollama, and a custom OpenAI-compatible
+URL; the OpenAI and Anthropic APIs are tested against a mock server in CI. KDE and other desktops
+haven't been tried yet; [reports are welcome](https://github.com/jskrt/lookup-chat/issues/new/choose).
 
 ## Install
 
@@ -70,32 +78,21 @@ cd lookup-chat
 ./install.sh
 ```
 
-This installs `lookup-chat` into `~/.local`, binds **Super+I** on GNOME, then runs the setup:
+This installs `lookup-chat` into `~/.local`, adds **Look Up** to your apps, binds **Super+I** on
+GNOME, then helps you pick a provider. Change providers, models, the shortcut, history and the
+terminal any time in **Settings** (☰ menu in the popup, right-click Look Up in your apps, or
+`lookup-chat --settings`).
 
-```
-lookup-chat setup: choose which AI answers your look-ups.
-Looking for AI tools on this computer…
-
-Which provider?
-   1. Claude Code  ✓ available  uses your Claude login
-   2. Ollama  ✓ available  running locally, 3 models
-   3. LM Studio  local, not running (default http://localhost:1234)
-   4. OpenAI  needs an API key
-   …
-  13. Other OpenAI-compatible server…  any base URL, e.g. vLLM, LocalAI, a homelab box
-```
-
-It then lists that provider's models (suggesting a fast, cheap one), sends a test message,
-and saves. Run `lookup-chat --setup` any time to change it or add more providers.
+<p align="center"><img src="docs/screenshot.png" alt="The lookup-chat popup with a dictionary definition, Wikipedia, an AI follow-up and quick actions" width="520"></p>
 
 Installer options:
 
 - `--shortcut '<Super>l'`: use a different shortcut
 - `--no-shortcut`: don't add a shortcut (bind `lookup-chat` yourself on other desktops)
 - `--albert`: also install the [Albert](https://albertlauncher.github.io/) launcher plugin
-- `--no-setup`: skip the provider setup
+- `--no-setup`: skip choosing a provider (use Settings later)
 
-To remove everything: `./uninstall.sh` (add `--purge` to delete your settings too).
+To remove everything: `./uninstall.sh` (add `--purge` to delete your settings and history too).
 
 ## Usage
 
@@ -103,16 +100,21 @@ To remove everything: `./uninstall.sh` (add `--purge` to delete your settings to
 |---|---|
 | `lookup-chat` | Look up the selected (highlighted) text. This is what the shortcut runs. |
 | `lookup-chat --ask "question"` | Open the popup with the AI's answer to a question |
-| `lookup-chat --chat` | Open an empty chat |
-| `lookup-chat --setup` | Choose providers and models |
+| `lookup-chat --chat` | Open an empty chat (what the Look Up app icon does) |
+| `lookup-chat --settings` | Open Settings |
+| `lookup-chat --setup` | Choose providers in the terminal instead (see `--setup --help` for scripting) |
 | `lookup-chat --code ["question"]` | Start Claude Code in a terminal instead (if installed) |
 | `lookup-chat --version` | Print the version |
 
-In the popup: **Enter** sends, **Esc** closes, **+** starts a new chat, the model menu at the
-bottom right switches models, and the header buttons copy the last answer, search Wikipedia,
-or (with Claude Code installed) continue the conversation in Claude Code in a terminal.
+Keyboard shortcuts in the popup:
 
-<p align="center"><img src="docs/screenshot.png" alt="The lookup-chat popup with a dictionary definition, an AI follow-up and the model menu" width="520"></p>
+| Key | |
+|---|---|
+| Enter | Send |
+| Esc | Stop the answer being written; press again to close |
+| Ctrl+N | New chat |
+| Ctrl+H | Recent look-ups |
+| Ctrl+, | Settings |
 
 ### Setup without prompts
 
@@ -132,36 +134,45 @@ in your shell history, pass it as `LOOKUP_CHAT_API_KEY=… lookup-chat --setup -
 With the plugin enabled, type `ai your question` in Albert. **Enter** opens the popup with
 the answer; **Alt+Enter** offers Claude Code in a terminal. `ai` on its own starts an empty chat.
 
-### Settings
+### Files and environment
 
-Settings live in `~/.config/lookup-chat/config.ini` (written by `--setup`). These environment
-variables override them, e.g. in the shortcut's command (`env LOOKUP_CHAT_MODEL=sonnet lookup-chat`):
+- Settings: `~/.config/lookup-chat/config.ini` (written by Settings / `--setup`)
+- Recent look-ups: `~/.local/state/lookup-chat/history.json` (screenshots aren't stored)
+- Cached pronunciations and thumbnails: `~/.cache/lookup-chat`
 
 | Environment variable | |
 |---|---|
 | `LOOKUP_CHAT_PROVIDER` | provider id to use instead of the default |
 | `LOOKUP_CHAT_MODEL` | model to use instead of the saved one |
 | `LOOKUP_CHAT_DEBUG` | `1` prints timings (focus, selection, dictionary, AI) to the terminal; a path like `/tmp/lookup-chat.log` appends them there, handy for the keyboard shortcut |
-| `LOOKUP_CHAT_TERMINAL` | terminal for Claude Code and setup (ptyxis, gnome-terminal, kgx, konsole, xfce4-terminal, alacritty, kitty, foot, wezterm, xterm; default: first found) |
+| `LOOKUP_CHAT_TERMINAL` | terminal for Claude Code (ptyxis, gnome-terminal, kgx, konsole, xfce4-terminal, alacritty, kitty, foot, wezterm, xterm); overrides Settings |
 
 ## How it works
 
 - The selection is read from the Wayland/X11 *primary selection* (whatever is highlighted),
   so nothing needs to be copied first. Apps that don't support the primary selection won't work.
-- Definitions come from the free [Free Dictionary API](https://dictionaryapi.dev/).
-- API providers get a short system prompt plus the conversation, through the OpenAI Chat
-  Completions or Anthropic Messages API. `<think>` blocks from local reasoning models are hidden.
-- Claude Code answers come from `claude -p` with tools disabled, run from `~/.cache/lookup-chat`.
-  It skips your user Claude Code settings (`--setting-sources project`), which makes answers
-  several times faster, and follow-ups resume the same session.
+- API providers get a short system prompt plus the conversation through the OpenAI Chat
+  Completions or Anthropic Messages streaming APIs. `<think>` blocks from local reasoning models
+  are hidden, and Ollama is asked to answer without "thinking" and to keep the model loaded.
+- Claude Code answers come from `claude -p` (streaming JSON in and out) with tools disabled, run
+  from `~/.cache/lookup-chat`. It skips your user Claude Code settings (`--setting-sources project`),
+  which makes answers several times faster, and follow-ups resume the same session.
+- Screenshots go through the desktop's screenshot portal, so your desktop's own capture UI is used.
 - GNOME doesn't let apps choose where their windows open, so the popup opens centered
   rather than next to the selected word.
 
 ## Development
 
-The README images are rendered from a real session (dictionary lookup plus a live AI
+```sh
+python3 -m unittest discover -s tests -v    # window tests need a display (CI uses xvfb-run)
+```
+
+The tests use a local mock of the OpenAI and Anthropic APIs (`tests/mock_server.py`) to check
+streaming, request shapes, images, errors and stopping, plus Markdown, settings, keys, history
+and setup.
+
+The README images are rendered from a real session (dictionary and Wikipedia look-up plus a live AI
 follow-up with your default provider) by `python3 scripts/render-demo.py`, which needs Pillow.
-Re-run it after UI changes.
 
 `scripts/test-in-toolbox.sh` smoke-tests other distros in a [toolbox](https://containertoolbx.org/)
 container: install without dependencies, install the README's dependencies, install, set up
@@ -172,6 +183,8 @@ run a live lookup and follow-up, uninstall. For example:
 toolbox create --distro ubuntu --release 24.04 lc-ubuntu
 scripts/test-in-toolbox.sh lc-ubuntu "sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 python3-pil"
 ```
+
+The icon (`data/io.github.jskrt.LookupChat.svg`) is a placeholder; a proper one is coming.
 
 ## License
 

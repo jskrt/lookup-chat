@@ -93,6 +93,15 @@ def get_key(cfg, pid):
     return ""
 
 
+def forget_key(pid):
+    """Remove one provider's key from the keyring."""
+    if Secret:
+        try:
+            Secret.password_clear_sync(SECRET_SCHEMA, {"provider": pid}, None)
+        except GLib.Error:
+            pass
+
+
 def forget_keys():
     """Remove every lookup-chat key from the keyring."""
     if Secret:

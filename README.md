@@ -2,6 +2,8 @@
 
 A Mac-style **Look Up** for the Linux desktop that turns into a small chat with Claude.
 
+<p align="center"><img src="docs/demo.gif" alt="lookup-chat: looking up a word, then asking Claude a follow-up" width="560"></p>
+
 Select text in any app and press **Super+I**. A popup opens with:
 
 - **one word:** a dictionary definition (pronunciation, meanings, examples, synonyms)
@@ -54,6 +56,8 @@ To remove everything: `./uninstall.sh`.
 In the popup: **Enter** sends, **Esc** closes, **+** starts a new chat, and the header
 buttons copy the last answer, search Wikipedia, or continue in Claude Code.
 
+<p align="center"><img src="docs/screenshot.png" alt="The lookup-chat popup with a dictionary definition and a Claude follow-up" width="520"></p>
+
 ### Albert
 
 With the plugin enabled, type `ai your question` in Albert. **Enter** opens the popup with
@@ -78,6 +82,11 @@ To set one for the shortcut, edit the shortcut's command, e.g. `env LOOKUP_CHAT_
   several times faster. Follow-ups use `--resume` on the same session.
 - GNOME doesn't let apps choose where their windows open, so the popup opens centered
   rather than next to the selected word.
+
+## Development
+
+The README images are rendered from a real session (dictionary lookup plus a live Claude
+follow-up) by `python3 scripts/render-demo.py`, which needs Pillow. Re-run it after UI changes.
 
 ## License
 

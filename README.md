@@ -18,7 +18,7 @@ If it turns into real work, the terminal button hands the whole conversation to
 
 ## Requirements
 
-- A Linux desktop with GTK 4 and libadwaita (built and tested on GNOME 50 / Fedora 44)
+- A Linux desktop with GTK 4 and libadwaita (1.5 or newer)
 - Python 3 with PyGObject
 - [Claude Code](https://claude.com/claude-code), installed and logged in (`claude` on your PATH)
 
@@ -27,6 +27,19 @@ If it turns into real work, the terminal button hands the whole conversation to
 | Fedora | `sudo dnf install python3-gobject gtk4 libadwaita` |
 | Debian / Ubuntu | `sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1` |
 | Arch | `sudo pacman -S python-gobject gtk4 libadwaita` |
+
+### Tested on
+
+| | Install script | Popup + live Claude chat | Keyboard shortcut |
+|---|---|---|---|
+| Fedora 44, GNOME 50 | ✅ | ✅ | ✅ |
+| Ubuntu 24.04 (libadwaita 1.5) | ✅ | ✅ | not tested |
+| Debian 13 (libadwaita 1.7) | ✅ | ✅ | not tested |
+| Arch Linux (libadwaita 1.10) | ✅ | ✅ | not tested |
+
+Ubuntu, Debian and Arch were tested in containers on a Fedora GNOME desktop, so the
+popup ran under GNOME there too. KDE and other desktops haven't been tried yet;
+reports are welcome.
 
 ## Install
 
@@ -87,6 +100,15 @@ To set one for the shortcut, edit the shortcut's command, e.g. `env LOOKUP_CHAT_
 
 The README images are rendered from a real session (dictionary lookup plus a live Claude
 follow-up) by `python3 scripts/render-demo.py`, which needs Pillow. Re-run it after UI changes.
+
+`scripts/test-in-toolbox.sh` smoke-tests other distros in a [toolbox](https://containertoolbx.org/)
+container: install without dependencies, install the README's dependencies, install, open
+the popup in each mode, run a live lookup and Claude follow-up, uninstall. For example:
+
+```sh
+toolbox create --distro ubuntu --release 24.04 lc-ubuntu
+scripts/test-in-toolbox.sh lc-ubuntu "sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 python3-pil"
+```
 
 ## License
 

@@ -6,6 +6,7 @@ import re
 import shutil
 import sys
 import threading
+import time
 import urllib.parse
 import urllib.request
 
@@ -72,6 +73,22 @@ button.send:disabled { background: alpha(currentColor, 0.1); color: alpha(curren
 
 
 # ---- helpers -----------------------------------------------------------------------
+
+_T0 = time.monotonic()
+
+
+def debug(msg):
+    """LOOKUP_CHAT_DEBUG=1 prints timings to stderr; =/path/to/file appends them there."""
+    dest = os.environ.get("LOOKUP_CHAT_DEBUG")
+    if not dest:
+        return
+    line = f"lookup-chat[{os.getpid()}] +{(time.monotonic() - _T0) * 1000:.0f}ms: {msg}"
+    if dest.startswith("/"):
+        with open(dest, "a") as f:
+            f.write(line + "\n")
+    else:
+        print(line, file=sys.stderr, flush=True)
+
 
 def find_terminal():
     """Return (path, argv prefix) for the preferred or first installed terminal."""
@@ -270,7 +287,7 @@ class LookupWindow(Adw.ApplicationWindow):
 
         if mode == "selection":
             # The primary selection is readable once our window has focus.
-            self.connect("map", lambda w: GLib.timeout_add(50, self.read_selection))
+            self.wait_for_selection()
         elif text:
             self.start(text, force_ai=(mode == "ask"))
         else:
@@ -309,21 +326,70 @@ class LookupWindow(Adw.ApplicationWindow):
 
     # ---- input -----------------------------------------------------------
 
+    # On Wayland the compositor only offers the primary selection to the focused
+    # window, so reading it before we have focus (common on a cold first launch)
+    # returns nothing. Wait for focus, then if it's still empty, wait briefly for
+    # the selection offer to arrive before giving up.
+
+    def wait_for_selection(self):
+        self._selection_done = False
+        self._selection_retry = None
+        self.set_busy("Reading the selection…")
+
+        def on_active(*_):
+            if self.is_active() and not self._selection_done:
+                debug("window active, reading selection")
+                self.disconnect(handler)
+                self.read_selection()
+
+        def fallback():
+            # Sessions where we never become active (e.g. focus-stealing prevention).
+            if not self._selection_done and self._selection_retry is None:
+                debug("no focus after 1s, reading anyway")
+                self.read_selection()
+            return GLib.SOURCE_REMOVE
+
+        handler = self.connect("notify::is-active", on_active)
+        GLib.timeout_add(1000, fallback)
+
     def read_selection(self):
         self.get_display().get_primary_clipboard().read_text_async(None, self.on_selection)
         return GLib.SOURCE_REMOVE
 
     def on_selection(self, clipboard, result):
+        if self._selection_done:
+            return
         try:
             text = (clipboard.read_text_finish(result) or "").strip()
-        except GLib.Error:
+        except GLib.Error as e:
+            debug(f"selection read failed: {e.message}")
             text = ""
         text = re.sub(r"\s+", " ", text)[:2000]
+        debug(f"selection: {text[:60]!r}")
         if text:
+            self.finish_selection()
             self.start(text)
-        else:
+        elif self._selection_retry is None:
+            # Empty: listen for the selection to be offered to us, for up to 1.5s.
+            changed = clipboard.connect("changed", lambda c: self.read_selection())
+            self._selection_retry = changed
+            GLib.timeout_add(1500, self.give_up_selection)
+
+    def give_up_selection(self):
+        if not self._selection_done:
+            debug("no selection after waiting")
+            self.finish_selection()
+            self.set_status("")
             self.entry.set_placeholder_text("Nothing selected. Type a word or question…")
             self.entry.grab_focus()
+        return GLib.SOURCE_REMOVE
+
+    def finish_selection(self):
+        self._selection_done = True
+        if self._selection_retry:
+            self.get_display().get_primary_clipboard().disconnect(self._selection_retry)
+            self._selection_retry = 0
+        self.set_status("")
 
     def on_key(self, _ctrl, keyval, _code, _state):
         if keyval == Gdk.KEY_Escape:
@@ -396,6 +462,7 @@ class LookupWindow(Adw.ApplicationWindow):
     # ---- dictionary ----------------------------------------------------------
 
     def define(self, word):
+        debug(f"dictionary lookup: {word!r}")
         self.set_busy(f"Looking up “{word}”…")
         url = DICT_URL + urllib.parse.quote(word.lower())
 
@@ -412,6 +479,7 @@ class LookupWindow(Adw.ApplicationWindow):
         threading.Thread(target=worker, daemon=True).start()
 
     def show_definition(self, word, data):
+        debug(f"dictionary {'answered' if data else 'had no entry'}")
         if not data or not isinstance(data, list):
             # Not in the dictionary (a name, jargon, a typo…): let the AI explain it.
             self.ask_ai()
@@ -435,6 +503,7 @@ class LookupWindow(Adw.ApplicationWindow):
                             "bottom right, or run `lookup-chat --setup` in a terminal.")
             self._history.pop()
             return
+        debug(f"asking {provider.name} · {model}")
         self.set_busy(f"{provider.name} is thinking…")
         self._generation += 1
         cancel = threading.Event()
@@ -456,6 +525,7 @@ class LookupWindow(Adw.ApplicationWindow):
         threading.Thread(target=worker, args=(self._generation,), daemon=True).start()
 
     def on_ai_done(self, gen, provider, model, text, state, error):
+        debug(f"{provider.name} {'failed: ' + error if error else 'answered'}")
         if not self._job or self._job[0] != gen:
             return GLib.SOURCE_REMOVE  # cancelled or superseded
         self._job = None
@@ -522,6 +592,7 @@ def run(text, mode, app_id):
     app = Adw.Application(application_id=app_id, flags=Gio.ApplicationFlags.NON_UNIQUE)
 
     def on_activate(a):
+        debug(f"app activated (mode {mode})")
         provider = Gtk.CssProvider()
         provider.load_from_string(CSS)
         Gtk.StyleContext.add_provider_for_display(

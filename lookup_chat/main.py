@@ -12,6 +12,7 @@ Environment:
   LOOKUP_CHAT_PROVIDER  provider id from the settings to use instead of the default
   LOOKUP_CHAT_MODEL     model to use instead of the provider's saved one
   LOOKUP_CHAT_TERMINAL  terminal for Claude Code and setup (default: first one found)
+  LOOKUP_CHAT_DEBUG     1 to print timings to stderr, or a file path to append them to
 """
 import sys
 

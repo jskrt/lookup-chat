@@ -141,6 +141,7 @@ variables override them, e.g. in the shortcut's command (`env LOOKUP_CHAT_MODEL=
 |---|---|
 | `LOOKUP_CHAT_PROVIDER` | provider id to use instead of the default |
 | `LOOKUP_CHAT_MODEL` | model to use instead of the saved one |
+| `LOOKUP_CHAT_DEBUG` | `1` prints timings (focus, selection, dictionary, AI) to the terminal; a path like `/tmp/lookup-chat.log` appends them there, handy for the keyboard shortcut |
 | `LOOKUP_CHAT_TERMINAL` | terminal for Claude Code and setup (ptyxis, gnome-terminal, kgx, konsole, xfce4-terminal, alacritty, kitty, foot, wezterm, xterm; default: first found) |
 
 ## How it works

@@ -64,5 +64,5 @@ body:
     id: output
     attributes:
       label: Terminal output
-      description: Run `lookup-chat` (or the failing command) from a terminal and paste anything it prints.
+      description: Run `LOOKUP_CHAT_DEBUG=1 lookup-chat` (or the failing command) from a terminal and paste what it prints. For problems that only happen with the keyboard shortcut, set the shortcut's command to `env LOOKUP_CHAT_DEBUG=/tmp/lookup-chat.log lookup-chat` and paste that file.
       render: text

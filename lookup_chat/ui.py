@@ -115,13 +115,16 @@ def load_choices():
         p.models = ["haiku", "sonnet", "opus"]
         providers["claude-code"] = p
     override = os.environ.get("LOOKUP_CHAT_PROVIDER")
+    # The default provider comes first (config.providers); its saved model is the default entry,
+    # wherever it sits in that provider's model list.
+    chosen = override if override in providers else next(iter(providers), None)
     entries, default = [], 0
     for pid, p in providers.items():
         models = p.models or [p.model]
         if p.model and p.model not in models:
             models = [p.model, *models]
         for m in models:
-            if (pid == override or (not override and not entries)) and m == p.model:
+            if pid == chosen and m == p.model:
                 default = len(entries)
             entries.append((pid, m))
     env_model = os.environ.get("LOOKUP_CHAT_MODEL")
@@ -236,6 +239,7 @@ class LookupWindow(Adw.ApplicationWindow):
         keys.connect("key-pressed", self.on_key)
         self.add_controller(keys)
         self.connect("close-request", self.on_close)
+        self.refresh_local_models()
         self.warm_up()
 
         if mode == "selection":
@@ -289,6 +293,40 @@ class LookupWindow(Adw.ApplicationWindow):
         keep = self.entries[self._menu_index] if self._menu_index < len(self.entries) else None
         self.providers, self.entries, default = load_choices()
         self.fill_model_menu(self.entries.index(keep) if keep in self.entries else default)
+
+    def refresh_local_models(self):
+        """Local servers' model lists change (models pulled or deleted), so re-read them on open.
+
+        Saves the fresh lists, and if a saved model is gone, switches that provider to another."""
+        local = [p for p in self.providers.values() if archive.is_local(p)]
+
+        def work():
+            changed = {}
+            for p in local:
+                try:
+                    models = p.list_models(timeout=3)
+                except ProviderError:
+                    continue  # server not running: keep what we have
+                if models and models != p.models:
+                    changed[p.pid] = models
+            if changed:
+                GLib.idle_add(apply, changed)
+
+        def apply(changed):
+            cfg = config.load()
+            for pid, models in changed.items():
+                if not cfg.has_section(pid):
+                    continue
+                cfg.set(pid, "models", ",".join(models))
+                if cfg.get(pid, "model", fallback="") not in models:
+                    debug(f"{pid}: saved model {cfg.get(pid, 'model', fallback='')!r} is gone")
+                    cfg.set(pid, "model", self.providers[pid].default_model(models))
+            config.save(cfg)
+            self.reload_providers()
+            return GLib.SOURCE_REMOVE
+
+        if local:
+            threading.Thread(target=work, daemon=True).start()
 
     def warm_up(self):
         """Preload a local model (and the personal profile, and the archive if it's a day old)."""

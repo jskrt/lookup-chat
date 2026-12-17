@@ -47,6 +47,7 @@ class TestPopup(TempConfig):
 
     @classmethod
     def setUpClass(cls):
+        cls.real_load_choices = staticmethod(ui.load_choices)
         cls.app = Adw.Application(application_id="io.github.jskrt.LookupChat.Test",
                                   flags=Gio.ApplicationFlags.NON_UNIQUE)
         cls.app.register(None)
@@ -96,6 +97,35 @@ class TestPopup(TempConfig):
         self.assertEqual(win._history[-1]["role"], "user")  # kept for "Try again"
         win.retry(win.messages.get_last_child())
         wait_until(lambda: win._history[-1]["role"] == "assistant")
+        win.close()
+
+    def test_saved_model_is_selected_even_when_not_first(self):
+        from lookup_chat import config as cfgmod
+        cfg = cfgmod.load()
+        cfg.add_section("ollama")
+        for k, v in {"preset": "ollama", "key": "none", "model": "zeta", "models": "alpha,beta,zeta"}.items():
+            cfg.set("ollama", k, v)
+        cfg.set("general", "provider", "ollama")
+        cfgmod.save(cfg)
+        with mock.patch.object(ui, "load_choices", self.real_load_choices):
+            providers, entries, default = ui.load_choices()
+        self.assertEqual(entries[default], ("ollama", "zeta"))
+
+    def test_deleted_local_models_drop_out_of_the_menu(self):
+        from lookup_chat import config as cfgmod
+        cfg = cfgmod.load()
+        cfg.add_section("mock")
+        for k, v in {"preset": "custom", "type": "openai", "name": "Mock", "base_url": SERVER.url + "/v1",
+                     "key": "none", "model": "gone-model", "models": "gone-model,gpt-test-mini"}.items():
+            cfg.set("mock", k, v)
+        cfg.set("general", "provider", "mock")
+        cfgmod.save(cfg)
+        with mock.patch.object(ui, "load_choices", self.real_load_choices):
+            win = ui.LookupWindow(self.app, "", "chat")
+            wait_until(lambda: ("mock", "gone-model") not in win.entries)
+        self.assertEqual(win.current()[1], "gpt-test-mini")  # switched to an existing model
+        saved = cfgmod.load()
+        self.assertEqual(saved.get("mock", "models"), "gpt-test-large,gpt-test-mini")
         win.close()
 
     def test_settings_dialog_opens(self):

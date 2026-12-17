@@ -65,6 +65,20 @@ class TestPopup(TempConfig):
         self.assertIn("[gpt-test-large] 4 messages", win._history[-1]["content"])
         win.close()
 
+    def test_local_models_get_the_profile_and_cloud_ones_dont(self):
+        from lookup_chat import archive
+        with open(os.path.join(self.tmp.name, "profile.md"), "w") as f:
+            f.write("My name is Test Person.")
+        with mock.patch.object(archive, "PROFILE", os.path.join(self.tmp.name, "profile.md")), \
+             mock.patch.object(archive, "relevant_notes", return_value=("", 0)):
+            SERVER.requests.clear()
+            win = ui.LookupWindow(self.app, "who am i?", "ask")  # the mock server is on 127.0.0.1: local
+            wait_until(lambda: win._history and win._history[-1]["role"] == "assistant")
+            system = SERVER.requests[-1]["body"]["messages"][0]["content"]
+            self.assertIn("My name is Test Person.", system)
+            self.assertIn("knows your profile", win._last_ai.meta.get_text())
+            win.close()
+
     def test_stop_keeps_the_partial_answer(self):
         win = ui.LookupWindow(self.app, "slow", "ask")
         wait_until(lambda: win._last_ai is None and win.messages.get_last_child()

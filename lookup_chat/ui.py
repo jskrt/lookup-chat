@@ -13,7 +13,7 @@ gi.require_version("Adw", "1")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 
-from . import config, history, markdown, portal, sources, terminal  # noqa: E402
+from . import archive, config, history, markdown, portal, sources, terminal  # noqa: E402
 from .providers import Cancelled, Provider, ProviderError, claude_path, transcript  # noqa: E402
 from .settings import SettingsDialog  # noqa: E402
 from .widgets import CSS as WIDGET_CSS  # noqa: E402
@@ -291,10 +291,22 @@ class LookupWindow(Adw.ApplicationWindow):
         self.fill_model_menu(self.entries.index(keep) if keep in self.entries else default)
 
     def warm_up(self):
+        """Preload a local model (and the personal profile, and the archive if it's a day old)."""
         provider, model = self.current()
-        if provider and provider.is_ollama:
-            p = Provider(**{**provider.__dict__, "model": model})
-            threading.Thread(target=p.warm_up, daemon=True).start()
+        if not provider or not provider.is_ollama:
+            return
+        p = Provider(**{**provider.__dict__, "model": model})
+        local = archive.is_local(p)
+
+        def work():
+            p.warm_up(archive.system_context() if local else "")
+            if local and archive.enabled() and archive.stale() and archive.has_model():
+                try:
+                    archive.update()
+                except Exception as e:
+                    debug(f"archive update failed: {e}")
+
+        threading.Thread(target=work, daemon=True).start()
 
     # ---- reading the selection ---------------------------------------------------------
 
@@ -625,9 +637,25 @@ class LookupWindow(Adw.ApplicationWindow):
                 self.scroll_to_end()
             return GLib.SOURCE_REMOVE
 
+        local = archive.is_local(call)
+
         def worker():
             try:
-                text, new_state = call.chat(history_now, state, cancel, on_text)
+                # Personal context goes to local models only: the profile in the system
+                # prompt, and relevant excerpts from past Claude Code chats before the question.
+                extra, sent, notes = "", history_now, 0
+                if local:
+                    extra = archive.system_context()
+                    question = history_now[-1]["content"]
+                    if len(question.split()) < 6 and self._first_text and question != self._first_text:
+                        question = f"{self._first_text}: {question}"  # short follow-ups need the topic
+                    prefix, notes = archive.relevant_notes(question)
+                    if notes:
+                        sent = history_now[:-1] + [{**history_now[-1],
+                                                    "content": prefix + history_now[-1]["content"]}]
+                    debug(f"personal context: profile {'yes' if extra else 'no'}, {notes} excerpts")
+                text, new_state = call.chat(sent, state, cancel, on_text, system_extra=extra)
+                self._used_context = (bool(extra), notes)
                 result = (text, new_state, None, False)
             except Cancelled as e:
                 result = (getattr(e, "partial", ""), None, None, True)
@@ -659,6 +687,11 @@ class LookupWindow(Adw.ApplicationWindow):
             self._history.pop()
             return GLib.SOURCE_REMOVE
         bubble.set_text(text)
+        profile_used, notes = getattr(self, "_used_context", (False, 0))
+        if notes:
+            label += f" · used {notes} past chat{'s' * (notes != 1)}"
+        elif profile_used:
+            label += " · knows your profile"
         meta = label + (" · stopped" if stopped else "")
         self._history.append({"role": "assistant", "content": text, "meta": meta})
         if state:

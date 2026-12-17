@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
 """lookup-chat: a Mac-style "Look Up" popup for Linux that turns into a small AI chat."""
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 APP_ID = "io.github.jskrt.LookupChat"

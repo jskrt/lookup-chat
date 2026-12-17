@@ -7,6 +7,8 @@
   lookup-chat --code [TEXT]   open a Claude Code chat in a terminal instead
   lookup-chat --settings      open the Settings window (providers, models, shortcut, history)
   lookup-chat --setup         choose the AI provider and model in the terminal (see --setup --help)
+  lookup-chat --index         update the archive of past Claude Code chats (for local models)
+  lookup-chat --search TEXT   show which archived excerpts match TEXT
   lookup-chat --version       print the version
 
 Environment:
@@ -27,6 +29,20 @@ def main(argv=None):
         return 0
     if args[:1] == ["--version"]:
         print(f"lookup-chat {VERSION}")
+        return 0
+    if args[:1] == ["--index"]:
+        from . import archive
+        if not archive.has_model():
+            print(f"Downloading the search model {archive.EMBED_MODEL} into Ollama…")
+            archive.pull_model()
+        n, k = archive.update(lambda i, t: print(f"\r  {i}/{t} conversations", end="", flush=True))
+        print(f"\n{archive.describe()}")
+        return 0
+    if args[:1] == ["--search"]:
+        from . import archive
+        for score, c in archive.search(" ".join(args[1:]), k=5, min_score=0):
+            mark = "✓" if score >= archive.MIN_SCORE else " "
+            print(f"{mark} {score:.2f}  {c['date']}  {c['title'][:50]}\n     {c['text'][:160]!r}")
         return 0
     if args[:1] == ["--settings"]:
         from . import settings

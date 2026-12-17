@@ -152,8 +152,8 @@ def _b64(png):
     return base64.b64encode(png).decode()
 
 
-def openai_messages(history):
-    out = [{"role": "system", "content": SYSTEM_PROMPT}]
+def openai_messages(history, system=SYSTEM_PROMPT):
+    out = [{"role": "system", "content": system}]
     for m in history:
         if m.get("images"):
             parts = [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{_b64(i)}"}}
@@ -250,25 +250,37 @@ class Provider:
                 return min(match, key=len)
         return models[0] if models else ""
 
-    def warm_up(self):
-        """Load a local Ollama model into memory ahead of the first question (and keep it 15 min)."""
+    def warm_up(self, system_extra=""):
+        """Load a local Ollama model ahead of the first question and keep it for 15 minutes.
+
+        With a system_extra (the personal profile), also process the system prompt once, so
+        Ollama can reuse it from its cache instead of reading it again for every question."""
         if not self.is_ollama or not self.model:
             return
         root = self.base_url.rstrip("/").removesuffix("/v1")
         try:
-            _request(root + "/api/generate", {"model": self.model, "keep_alive": "15m"}, timeout=300)
+            if system_extra:
+                _request(root + "/api/chat", {
+                    "model": self.model, "stream": False, "think": False, "keep_alive": "15m",
+                    "options": {"num_predict": 1},
+                    "messages": [{"role": "system", "content": SYSTEM_PROMPT + system_extra},
+                                 {"role": "user", "content": "hi"}]}, timeout=300)
+            else:
+                _request(root + "/api/generate", {"model": self.model, "keep_alive": "15m"}, timeout=300)
         except ProviderError:
             pass
 
     # ---- chat ----
 
-    def chat(self, history, state=None, cancel=None, on_text=None):
+    def chat(self, history, state=None, cancel=None, on_text=None, system_extra=""):
         """Send the conversation and stream the answer.
 
         Calls on_text(answer_so_far) as text arrives; returns (answer, new state).
         `state` is backend memory (the Claude Code session); `cancel` is a threading.Event
         that stops the request (raising Cancelled with the partial answer in .partial).
+        `system_extra` is appended to the system prompt (personal context for local models).
         """
+        system = SYSTEM_PROMPT + system_extra
         acc = []
 
         def emit(delta):
@@ -279,11 +291,11 @@ class Provider:
 
         try:
             if self.type == "claude-code":
-                new_state = self._chat_claude_code(history, state, cancel, emit)
+                new_state = self._chat_claude_code(history, state, cancel, emit, system)
             elif self.type == "anthropic":
-                new_state = self._chat_anthropic(history, cancel, emit)
+                new_state = self._chat_anthropic(history, cancel, emit, system)
             else:
-                new_state = self._chat_openai(history, cancel, emit)
+                new_state = self._chat_openai(history, cancel, emit, system)
         except Cancelled as e:
             e.partial = strip_thinking("".join(acc)).strip()
             raise
@@ -292,8 +304,8 @@ class Provider:
             raise ProviderError(f"{self.name} returned an empty answer.")
         return text, new_state
 
-    def _chat_openai(self, history, cancel, emit):
-        payload = {"model": self.model, "messages": openai_messages(history), "stream": True}
+    def _chat_openai(self, history, cancel, emit, system):
+        payload = {"model": self.model, "messages": openai_messages(history, system), "stream": True}
         if self.is_ollama:
             # Answer straight away rather than "thinking" first, and keep the model loaded.
             payload.update({"reasoning_effort": "none", "keep_alive": "15m"})
@@ -308,8 +320,8 @@ class Provider:
                 emit(content)
         return None
 
-    def _chat_anthropic(self, history, cancel, emit):
-        payload = {"model": self.model, "max_tokens": 1024, "system": SYSTEM_PROMPT,
+    def _chat_anthropic(self, history, cancel, emit, system):
+        payload = {"model": self.model, "max_tokens": 1024, "system": system,
                    "messages": anthropic_messages(history), "stream": True}
         with _open(self.base_url.rstrip("/") + "/messages", payload, self._auth()) as r:
             for event in _sse(r, cancel):
@@ -319,7 +331,7 @@ class Provider:
                     emit(event.get("delta", {}).get("text"))
         return None
 
-    def _chat_claude_code(self, history, state, cancel, emit):
+    def _chat_claude_code(self, history, state, cancel, emit, system):
         claude = claude_path()
         if not claude:
             raise ProviderError("Claude Code isn't installed. Get it from https://claude.com/claude-code "
@@ -339,7 +351,7 @@ class Provider:
         # Skip user settings (hooks, plugins): ~2s per answer instead of ~11s.
         argv = [claude, "-p", "--setting-sources", "project", "--model", self.model or "haiku",
                 "--tools", "", "--input-format", "stream-json", "--output-format", "stream-json",
-                "--verbose", "--include-partial-messages", "--system-prompt", SYSTEM_PROMPT]
+                "--verbose", "--include-partial-messages", "--system-prompt", system]
         if session:
             argv += ["--resume", session]
         proc = subprocess.Popen(argv, cwd=WORK_DIR, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

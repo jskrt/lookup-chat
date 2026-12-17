@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """The Settings window: AI providers and models, keyboard shortcut, history, terminal."""
+import os
 import threading
 
 import gi
@@ -8,7 +9,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import VERSION, config, history, terminal  # noqa: E402
+from . import VERSION, archive, config, history, terminal  # noqa: E402
 from .providers import PRESETS, Provider, ProviderError, detect  # noqa: E402
 
 KEYS_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys"
@@ -340,6 +341,8 @@ class SettingsDialog(Adw.PreferencesDialog):
         group.add(clear)
         page.add(group)
 
+        page.add(self.context_group(cfg))
+
         terms = terminal.installed()
         if terms:
             group = Adw.PreferencesGroup(title="Terminal",
@@ -361,6 +364,56 @@ class SettingsDialog(Adw.PreferencesDialog):
         group.add(about)
         page.add(group)
         return page
+
+    def context_group(self, cfg):
+        """Personal context for local models: on/off, the profile file, the archive index."""
+        group = Adw.PreferencesGroup(
+            title="Personal context",
+            description="Local models (Ollama, LM Studio, your own servers) can know about you: a profile "
+                        "you write, plus relevant bits of your past Claude Code conversations. "
+                        "Cloud providers never get it.")
+        switch = Adw.SwitchRow(title="Use my profile and past Claude Code chats",
+                               active=cfg.get("general", "context", fallback="on") != "off")
+        switch.connect("notify::active", lambda s, _p: self.set_general("context", "on" if s.get_active() else "off"))
+        group.add(switch)
+
+        prof = Adw.ActionRow(title="Profile", subtitle=archive.PROFILE.replace(GLib.get_home_dir(), "~"))
+        edit = Gtk.Button(label="Edit", valign=Gtk.Align.CENTER)
+
+        def open_profile(*_):
+            if not os.path.exists(archive.PROFILE):
+                os.makedirs(os.path.dirname(archive.PROFILE), exist_ok=True)
+                with open(archive.PROFILE, "w") as f:
+                    f.write("# About me\n\n<!-- Who you are, your setup, projects and how you like answers. "
+                            "Only local models see this. -->\n")
+            Gtk.FileLauncher.new(Gio.File.new_for_path(archive.PROFILE)).launch(None, None, None)
+
+        edit.connect("clicked", open_profile)
+        prof.add_suffix(edit)
+        group.add(prof)
+
+        arch = Adw.ActionRow(title="Archive of Claude Code chats", subtitle=archive.describe())
+        update = Gtk.Button(label="Update", valign=Gtk.Align.CENTER)
+
+        def run_update(*_):
+            update.set_sensitive(False)
+
+            def work():
+                if not archive.has_model():
+                    GLib.idle_add(arch.set_subtitle, f"Downloading the search model ({archive.EMBED_MODEL}, ~600 MB)…")
+                    archive.pull_model()
+                return archive.update(lambda n, t: GLib.idle_add(arch.set_subtitle, f"Indexing {n}/{t}…"))
+
+            def done(_result, error):
+                update.set_sensitive(True)
+                arch.set_subtitle(f"Couldn't update: {error}" if error else archive.describe())
+
+            in_thread(work, done)
+
+        update.connect("clicked", run_update)
+        arch.add_suffix(update)
+        group.add(arch)
+        return group
 
     def set_general(self, key, value):
         cfg = config.load()

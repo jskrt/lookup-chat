@@ -15,7 +15,7 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 
-from lookup_chat import config, history, markdown, providers, sources  # noqa: E402
+from lookup_chat import archive, config, history, markdown, providers, sources  # noqa: E402
 from lookup_chat.providers import Cancelled, Provider, ProviderError  # noqa: E402
 
 import mock_server  # noqa: E402
@@ -46,6 +46,10 @@ class TempConfig(unittest.TestCase):
             mock.patch.object(config, "CONFIG_PATH", os.path.join(self.tmp.name, "config.ini")),
             mock.patch.object(config, "Secret", None),
             mock.patch.object(history, "PATH", os.path.join(self.tmp.name, "history.json")),
+            # Never read the real profile, transcripts or archive index.
+            mock.patch.object(archive, "PROFILE", os.path.join(self.tmp.name, "no-profile.md")),
+            mock.patch.object(archive, "TRANSCRIPTS", os.path.join(self.tmp.name, "no-transcripts")),
+            mock.patch.object(archive, "STATE", os.path.join(self.tmp.name, "no-archive")),
         ]
         for p in patches:
             p.start()
@@ -294,6 +298,94 @@ class TestSources(unittest.TestCase):
         text = sources.definition_text(d)
         self.assertIn('1. A challenge. ("a test of skill")', text)
         self.assertIn("Synonyms: trial, exam", text)
+
+
+def fake_embed(_base, texts):
+    """Deterministic stand-in for the embedding model: a bag of words over a few topics."""
+    topics = ["football", "remodel", "gpu", "career", "pillow"]
+    out = []
+    for t in texts:
+        v = [float(t.lower().count(w)) for w in topics] + [0.01] * (archive.DIMS - len(topics))
+        n = sum(x * x for x in v) ** 0.5
+        out.append([x / n for x in v])
+    return out
+
+
+class TestArchive(TempConfig):
+    def setUp(self):
+        super().setUp()
+        self.transcripts = os.path.join(self.tmp.name, "projects")
+        os.makedirs(os.path.join(self.transcripts, "-home-me-Projects"))
+        os.makedirs(os.path.join(self.transcripts, "-home-me--cache-lookup-chat"))
+        for p in [mock.patch.object(archive, "TRANSCRIPTS", self.transcripts),
+                  mock.patch.object(archive, "STATE", os.path.join(self.tmp.name, "state")),
+                  mock.patch.object(archive, "PROFILE", os.path.join(self.tmp.name, "profile.md")),
+                  mock.patch.object(archive, "_embed", fake_embed)]:
+            p.start()
+            self.addCleanup(p.stop)
+        self.write("-home-me-Projects/s1.jsonl", [
+            {"type": "ai-title", "title": "Fantasy football app"},
+            {"type": "user", "cwd": "/home/me/Projects", "timestamp": "2026-11-26T10:00:00Z",
+             "message": {"content": "my football league scores interceptions by the next possession"}},
+            {"type": "user", "isMeta": True, "message": {"content": "meta noise"}},
+            {"type": "user", "message": {"content": "<system-reminder>ignore me</system-reminder>"}},
+            {"type": "assistant", "timestamp": "2026-11-26T10:00:05Z", "message": {"content": [
+                {"type": "thinking", "thinking": "private"},
+                {"type": "text", "text": "Got it: football interceptions cost the QB the next score."},
+                {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "content": "secret output"}]}},
+        ])
+        self.write("-home-me--cache-lookup-chat/q.jsonl", [
+            {"type": "user", "message": {"content": "a quick popup question about football"}}])
+
+    def write(self, rel, events):
+        import json
+        with open(os.path.join(self.transcripts, rel), "w") as f:
+            f.write("\n".join(json.dumps(e) for e in events) + "\n")
+
+    def test_reads_only_the_conversation(self):
+        title, cwd, turns = archive.read_session(os.path.join(self.transcripts, "-home-me-Projects/s1.jsonl"))
+        self.assertEqual(title, "Fantasy football app")
+        self.assertEqual([r for _t, r, _x in turns], ["user", "assistant"])
+        text = " ".join(x for _t, _r, x in turns)
+        for hidden in ("meta noise", "ignore me", "private", "secret output", "ls"):
+            self.assertNotIn(hidden, text)
+
+    def test_skips_lookup_chats_own_sessions(self):
+        self.assertEqual([os.path.basename(p) for p in archive.sessions()], ["s1.jsonl"])
+
+    def test_index_search_and_notes(self):
+        self.assertEqual(archive.update(), (1, 1))
+        [(score, chunk)] = archive.search("football scoring", k=3)
+        self.assertGreater(score, archive.MIN_SCORE)
+        self.assertEqual(chunk["title"], "Fantasy football app")
+        self.assertEqual(archive.search("remodel budget"), [])  # nothing relevant
+        text, n = archive.relevant_notes("football")
+        self.assertEqual(n, 1)
+        self.assertIn("Fantasy football app", text)
+        self.assertTrue(text.endswith("My question: "))
+        self.assertIn("1 excerpts from 1 conversation ·", archive.describe())
+
+    def test_context_can_be_turned_off(self):
+        with open(archive.PROFILE, "w") as f:
+            f.write("I like football.")
+        self.assertIn("I like football.", archive.system_context())
+        archive.update()
+        cfg = config.load()
+        cfg.set("general", "context", "off")
+        config.save(cfg)
+        self.assertEqual(archive.system_context(), "")
+        self.assertEqual(archive.relevant_notes("football"), ("", 0))
+
+    def test_only_local_providers_count_as_local(self):
+        local = ["http://localhost:11434/v1", "http://127.0.0.1:1234/v1", "http://192.168.1.20:8000/v1",
+                 "http://homelab.local:8000/v1", "http://10.0.0.5/v1"]
+        cloud = ["https://api.openai.com/v1", "https://openrouter.ai/api/v1", "http://8.8.8.8/v1"]
+        for url in local:
+            self.assertTrue(archive.is_local(Provider(pid="x", name="x", type="openai", base_url=url)), url)
+        for url in cloud:
+            self.assertFalse(archive.is_local(Provider(pid="x", name="x", type="openai", base_url=url)), url)
+        self.assertFalse(archive.is_local(Provider.from_preset("claude-code")))
 
 
 if __name__ == "__main__":

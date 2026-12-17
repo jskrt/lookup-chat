@@ -44,6 +44,24 @@ are read from there and never copied. Screenshots need a model that understands 
 > Dictionary entries come from the [Free Dictionary API](https://dictionaryapi.dev/), summaries from
 > Wikipedia, and pronunciations from Wikimedia Commons (or your desktop's speech synthesizer).
 
+## Personal context for local models
+
+Local models (Ollama, LM Studio, llama.cpp, or your own server on your network) can know about you.
+Cloud providers never get any of this.
+
+- **Your profile:** `~/.config/lookup-chat/profile.md`, a page about you: your setup, projects,
+  and how you like answers. It's added to the system prompt (and preloaded when the popup opens,
+  so it doesn't slow the first answer much). Edit it from Settings → General.
+- **Your past Claude Code conversations:** your messages and Claude's replies from
+  `~/.claude/projects` (no tool calls or tool output) are split into short excerpts and indexed
+  with a small local embedding model (`embeddinggemma:300m` in Ollama, ~600 MB). For each question,
+  the few most relevant excerpts, if any are relevant enough, go in front of it. Answers say when
+  your past chats were used. The index lives in `~/.local/state/lookup-chat/archive` and refreshes
+  daily, or with **Update** in Settings or `lookup-chat --index`. Try `lookup-chat --search "…"` to
+  see what would match.
+
+Turn it all off with the switch in Settings → General.
+
 ## Requirements
 
 - A Linux desktop with GTK 4 and libadwaita (1.5 or newer)
@@ -104,6 +122,8 @@ To remove everything: `./uninstall.sh` (add `--purge` to delete your settings an
 | `lookup-chat --settings` | Open Settings |
 | `lookup-chat --setup` | Choose providers in the terminal instead (see `--setup --help` for scripting) |
 | `lookup-chat --code ["question"]` | Start Claude Code in a terminal instead (if installed) |
+| `lookup-chat --index` | Update the archive of past Claude Code chats used by local models |
+| `lookup-chat --search "text"` | Show which archived excerpts match |
 | `lookup-chat --version` | Print the version |
 
 Keyboard shortcuts in the popup:
@@ -138,6 +158,7 @@ the answer; **Alt+Enter** offers Claude Code in a terminal. `ai` on its own star
 
 - Settings: `~/.config/lookup-chat/config.ini` (written by Settings / `--setup`)
 - Recent look-ups: `~/.local/state/lookup-chat/history.json` (screenshots aren't stored)
+- Personal context: `~/.config/lookup-chat/profile.md` and `~/.local/state/lookup-chat/archive/`
 - Cached pronunciations and thumbnails: `~/.cache/lookup-chat`
 
 | Environment variable | |
